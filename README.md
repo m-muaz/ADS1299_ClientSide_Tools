@@ -69,6 +69,30 @@ or, with an existing environment:
 python -m pip install -r requirements.txt
 ```
 
+### Without conda: plain `venv`
+
+If you don't use conda, a standard Python 3.11 virtual environment works too
+(use whichever `python` on your PATH is 3.10+):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r tools/requirements.txt
+# brainflow 5.20.0 still imports pkg_resources, removed in newer setuptools —
+# pin it back down.
+python -m pip install "setuptools<81"
+```
+
+Every new terminal after that only needs:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+(On cmd.exe, activate with `.\.venv\Scripts\activate.bat` instead. Deactivate
+either way with `deactivate`.)
+
 ## Using the tools
 
 Activate your environment first (`conda activate exg_env`), then run from the
