@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.csv
+*.BIN
+/validation_results/
+tools/**/validation_results/
+tools/ble_tool/boards.json
+/recordings/
+tools/ble_tool/recordings/

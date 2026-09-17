@@ -1,0 +1,32 @@
+{
+  "boards": [
+    {
+      "label": "board1",
+      "address": "AA:BB:CC:DD:EE:01",
+      "adv_name": "ESP_SPP_SERVER_EE01"
+    },
+    {
+      "label": "board2",
+      "address": "AA:BB:CC:DD:EE:02",
+      "adv_name": "ESP_SPP_SERVER_EE02"
+    },
+    {
+      "label": "board3",
+      "address": "AA:BB:CC:DD:EE:03",
+      "adv_name": "ESP_SPP_SERVER_EE03"
+    },
+    {
+      "label": "board4",
+      "address": "AA:BB:CC:DD:EE:04",
+      "adv_name": "ESP_SPP_SERVER_EE04"
+    }
+  ],
+  "sync": {
+    "probe_rounds": 25,
+    "probe_timeout_s": 2.0,
+    "max_accept_delay_s": 0.06,
+    "verify_rounds": 5,
+    "min_response_fraction": 0.6,
+    "max_offset_spread_s": 0.1
+  }
+}
