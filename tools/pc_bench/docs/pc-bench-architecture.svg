@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 960 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pc-bench-architecture-title pc-bench-architecture-desc" style="min-width:960px" id="pc-bench-architecture-root">
+<title id="pc-bench-architecture-title">PC bench and EXG board at a glance</title>
+<desc id="pc-bench-architecture-desc">Architecture of the EXG system: the PC bench sends commands and receives replies and EEG data over three BLE characteristics, the board ADS1299 feeds a block ring that streams over BLE and, only while recording, to an SD card.</desc>
+<defs>
+      <style>#pc-bench-architecture-root { --color-paper:   #f5f5f5;   
+      --color-ink:     #2d3142;   
+      --color-muted:   #4f5d75;   
+      --color-accent:  #bf4520;   
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #pc-bench-architecture-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #pc-bench-architecture-root .diagram-container { width: 100%; overflow-x: auto; }
+      #pc-bench-architecture-root .diagram-container { overflow-x: visible; }</style>
+<marker id="pc-bench-architecture-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="pc-bench-architecture-arrow-s" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto-start-reverse"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="pc-bench-architecture-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+<marker id="pc-bench-architecture-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="480" y="48" width="440" height="328" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="4,4"/>
+<text x="496" y="68" fill="#4f5d75" font-size="8" font-family="Geist Mono, ui-monospace, monospace" letter-spacing="0.14em">ESP32 BOARD</text>
+<line x1="240" y1="168" x2="520" y2="168" stroke="#bf4520" stroke-width="1.2" marker-end="url(#pc-bench-architecture-arrow-accent)"/>
+<line x1="520" y1="196" x2="240" y2="196" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#pc-bench-architecture-arrow)"/>
+<line x1="520" y1="224" x2="240" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#pc-bench-architecture-arrow)"/>
+<rect x="342.0" y="148" width="76" height="12" rx="2" fill="#f5f5f5"/>
+<text x="380.0" y="157" fill="#bf4520" font-size="8" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">COMMAND abf3</text>
+<rect x="347.0" y="176" width="66" height="12" rx="2" fill="#f5f5f5"/>
+<text x="380.0" y="185" fill="#5a6580" font-size="8" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REPLY abf4</text>
+<rect x="349.5" y="204" width="61" height="12" rx="2" fill="#f5f5f5"/>
+<text x="380.0" y="213" fill="#5a6580" font-size="8" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DATA abf2</text>
+<line x1="140" y1="252" x2="140" y2="292" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#pc-bench-architecture-arrow)"/>
+<rect x="148" y="266" width="56" height="12" rx="2" fill="#f5f5f5"/>
+<text x="176.0" y="275" fill="#5a6580" font-size="8" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">UDP 6677</text>
+<line x1="816" y1="144" x2="816" y2="176" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#pc-bench-architecture-arrow)"/>
+<line x1="744" y1="208" x2="680" y2="208" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#pc-bench-architecture-arrow)"/>
+<line x1="816" y1="240" x2="816" y2="288" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#pc-bench-architecture-arrow)"/>
+<rect x="824" y="258" width="61" height="12" rx="2" fill="#f5f5f5"/>
+<text x="854.5" y="267" fill="#5a6580" font-size="8" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RECORDING</text>
+<line x1="744" y1="316" x2="680" y2="316" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#pc-bench-architecture-arrow)"/>
+<rect x="40" y="140" width="200" height="112" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="140" width="200" height="112" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="140.0" y="180.0" fill="#2d3142" font-size="12" font-weight="600" font-family="Geist, system-ui, sans-serif" text-anchor="middle">PC bench</text>
+<text x="140.0" y="196.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">python -m app.bench</text>
+<text x="140.0" y="210.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">scan, connect, sweep</text>
+<text x="140.0" y="224.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">record, stop</text>
+<rect x="40" y="292" width="200" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="292" width="200" height="56" rx="6" fill="#2d3142" fill-opacity="0.03" stroke="#2d3142" stroke-opacity="0.30" stroke-width="1"/>
+<text x="140.0" y="318.0" fill="#2d3142" font-size="12" font-weight="600" font-family="Geist, system-ui, sans-serif" text-anchor="middle">OpenBCI GUI</text>
+<text x="140.0" y="334.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">optional live view</text>
+<rect x="520" y="140" width="160" height="112" rx="6" fill="#f5f5f5"/>
+<rect x="520" y="140" width="160" height="112" rx="6" fill="#bf4520" fill-opacity="0.08" stroke="#bf4520" stroke-width="1"/>
+<text x="600.0" y="180.0" fill="#2d3142" font-size="12" font-weight="600" font-family="Geist, system-ui, sans-serif" text-anchor="middle">BLE service</text>
+<text x="600.0" y="196.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">GATT server</text>
+<text x="600.0" y="210.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">command + reply</text>
+<text x="600.0" y="224.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">data notify</text>
+<rect x="744" y="80" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="744" y="80" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="816.0" y="110.0" fill="#2d3142" font-size="12" font-weight="600" font-family="Geist, system-ui, sans-serif" text-anchor="middle">ADS1299</text>
+<text x="816.0" y="126.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">8 ch, 250 SPS</text>
+<rect x="744" y="176" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="744" y="176" width="144" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<text x="816.0" y="206.0" fill="#2d3142" font-size="12" font-weight="600" font-family="Geist, system-ui, sans-serif" text-anchor="middle">Block ring</text>
+<text x="816.0" y="222.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">20 samples = 80 ms</text>
+<rect x="744" y="288" width="144" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="744" y="288" width="144" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="816.0" y="314.0" fill="#2d3142" font-size="12" font-weight="600" font-family="Geist, system-ui, sans-serif" text-anchor="middle">SD writer</text>
+<text x="816.0" y="330.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">session state gate</text>
+<rect x="520" y="288" width="160" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="520" y="288" width="160" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<text x="600.0" y="314.0" fill="#2d3142" font-size="12" font-weight="600" font-family="Geist, system-ui, sans-serif" text-anchor="middle">SD card</text>
+<text x="600.0" y="330.0" fill="#4f5d75" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">FAT, ADS file</text>
+<line x1="40" y1="384" x2="920" y2="384" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<text x="40" y="400" fill="#4f5d75" font-size="8" font-family="Geist Mono, ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+<line x1="120" y1="396" x2="144" y2="396" stroke="#bf4520" stroke-width="1.2" marker-end="url(#pc-bench-architecture-arrow-accent)"/>
+<text x="152" y="399" fill="#5a6580" font-size="8" font-family="Geist Mono, ui-monospace, monospace">command (PC to board)</text>
+<line x1="320" y1="396" x2="344" y2="396" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#pc-bench-architecture-arrow)"/>
+<text x="352" y="399" fill="#5a6580" font-size="8" font-family="Geist Mono, ui-monospace, monospace">reply</text>
+<line x1="432" y1="396" x2="456" y2="396" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#pc-bench-architecture-arrow)"/>
+<text x="464" y="399" fill="#5a6580" font-size="8" font-family="Geist Mono, ui-monospace, monospace">data and internal</text>
+</svg>

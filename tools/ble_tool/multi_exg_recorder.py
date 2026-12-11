@@ -21,6 +21,18 @@ Because every board receives the identical T_anchor, every board's SD file
 header ends up with a byte-identical unix_time_at_sync. Verify it offline with
 tools/data_processing/verify_ads_anchor.py.
 
+A session runs through three phases; the boards themselves only know PREPARE
+and RECORDING, and SYNC is this tool's name for the stretch in between:
+
+  PREPARE    impedance on every board (written to each board's meta.txt);
+             nothing is recorded anywhere.
+  SYNC       optional shared-reference wiring and settling, then probing,
+             the shared anchor, its verification and one scheduled start.
+             The boards stay in PREPARE until the start; the pending start is
+             what locks their front ends.
+  RECORDING  every board writes SD from the same instant; at the end each is
+             stopped (back to PREPARE, SD file closed).
+
 Clock drift after the anchor is out of scope; the raw probe rounds are kept in
 sync_report.json so a post-hoc drift fit stays possible with no firmware change.
 
@@ -51,6 +63,7 @@ import impedance as impedance_mod  # noqa: E402
 from exg_ble_protocol import (  # noqa: E402
     ADS_COUNTS_TO_UV,
     CMD_LEADOFF,
+    CMD_META_IMPEDANCE,
     CMD_SET_TIME_AT,
     CMD_SESSION_STATE,
     CMD_START_STREAM,
@@ -67,13 +80,15 @@ from exg_ble_protocol import (  # noqa: E402
     LEADOFF_SET_TOPO,
     SET_TIME_AT,
     SET_TIME_AT_SIZE,
-    SESSION_ARMED,
+    META_IMPEDANCE_ACK_SIZE,
+    META_IMPEDANCE_STATUS_OK,
+    META_IMPEDANCE_STATUS_TEXT,
+    META_SOURCE_PREFLIGHT,
     SESSION_FAULT,
     SESSION_FLAG_SCHEDULED,
-    SESSION_QUALIFYING,
+    SESSION_PREPARE,
     SESSION_QUERY,
     SESSION_RECORDING,
-    SESSION_SETTLING,
     SESSION_STATE_ACK,
     SESSION_STATE_ACK_SIZE,
     SESSION_STATE_NAMES,
@@ -249,7 +264,7 @@ class BoardSession:
         # current too. They must never reach the session CSV or the GUI.
         self.suspend_recording = False
         self.impedance = None
-        self.session_state = SESSION_QUALIFYING
+        self.session_state = SESSION_PREPARE
         self.recording_start_unix = None
         self.recording_start_uptime = None
 
@@ -613,6 +628,28 @@ class BoardSession:
         self.impedance = await impedance_mod.sweep(self, config, on_progress)
         return self.impedance
 
+    async def write_impedance_meta(self, config):
+        """Put this board's impedance readings in its meta.txt (CMD 0x09).
+        Best effort: a refusal or timeout is logged, never raised."""
+        if self.impedance is None:
+            return
+        frames = impedance_mod.meta_impedance_frames(
+            self.impedance.channels, config, META_SOURCE_PREFLIGHT)
+        for frame in frames:
+            await self.client.write_gatt_char(
+                COMMAND_CHAR_UUID, frame, response=False)
+            try:
+                payload = await self._await_status(
+                    CMD_META_IMPEDANCE, SESSION_STATE_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                log(f"{self.name}: no CMD_META_IMPEDANCE ACK; impedance not in meta.txt")
+                return
+            status = payload[1] if len(payload) >= META_IMPEDANCE_ACK_SIZE else None
+            if status != META_IMPEDANCE_STATUS_OK:
+                log(f"{self.name}: meta impedance refused: "
+                    f"{META_IMPEDANCE_STATUS_TEXT.get(status, status)}")
+                return
+
     async def start_stream(self):
         if self.udp_port is not None:
             self._udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -734,20 +771,15 @@ async def _run_impedance_phase(sessions, config, ignore_failures):
     for line in impedance_mod.render_report(results).splitlines():
         log(line)
     log("")
+    await asyncio.gather(*[s.write_impedance_meta(config) for s in sessions])
 
     bad = [r.label for r in results if not r.ready]
     if not bad:
         log("All boards ready.")
-        await asyncio.gather(*[
-            s.set_session_state(SESSION_ARMED) for s in sessions
-        ])
         return
     if ignore_failures:
         log(f"Continuing despite impedance failures on: {', '.join(bad)} "
             f"(--ignore-impedance)")
-        await asyncio.gather(*[
-            s.set_session_state(SESSION_ARMED) for s in sessions
-        ])
         return
     raise SystemExit(
         f"Impedance check failed on: {', '.join(bad)}. Re-seat the electrodes, "
@@ -756,10 +788,7 @@ async def _run_impedance_phase(sessions, config, ignore_failures):
 
 async def _reference_settling_phase(sessions, wait_for_reference,
                                     settle_seconds):
-    """Keep BLE live and SD data gated while the shared reference is wired."""
-    await asyncio.gather(*[
-        s.set_session_state(SESSION_SETTLING) for s in sessions
-    ])
+    """Keep BLE live and SD data off while the shared reference is wired."""
     if not wait_for_reference and settle_seconds <= 0:
         return
     for session in sessions:
@@ -863,8 +892,9 @@ async def run_session(boards, sync, out_dir, duration, use_udp, udp_base,
     ])
 
     try:
+        log("── PREPARE ──")
         await asyncio.gather(*[
-            s.set_session_state(SESSION_QUALIFYING) for s in sessions
+            s.set_session_state(SESSION_PREPARE) for s in sessions
         ])
         if impedance_config is not None:
             # Before probing and anchoring: the sweep needs the stream running
@@ -877,13 +907,10 @@ async def run_session(boards, sync, out_dir, duration, use_udp, udp_base,
                                        ignore_impedance)
             if impedance_only:
                 return sessions, None
-        else:
-            # Recording without an impedance phase remains supported, but the
-            # operator explicitly assumes responsibility for contact quality.
-            await asyncio.gather(*[
-                s.set_session_state(SESSION_ARMED) for s in sessions
-            ])
+        # Recording without an impedance phase remains supported, but the
+        # operator explicitly assumes responsibility for contact quality.
 
+        log("── SYNC ──")
         await _reference_settling_phase(
             sessions, wait_for_reference, settle_seconds)
 
@@ -922,6 +949,7 @@ async def run_session(boards, sync, out_dir, duration, use_udp, udp_base,
             session.start_csv_writer()
         await asyncio.gather(*[s.start_stream() for s in sessions])
         recording_start = await _start_recording_barrier(sessions, t_anchor)
+        log("── RECORDING ──")
 
         log(f"Recording for {duration:.0f}s ... (Ctrl-C to stop early)")
         deadline = recording_start + duration
@@ -944,13 +972,14 @@ async def run_session(boards, sync, out_dir, duration, use_udp, udp_base,
             log("Interrupted; stopping early.")
 
         await asyncio.gather(*[
-            s.set_session_state(SESSION_ARMED) for s in sessions
+            s.set_session_state(SESSION_PREPARE) for s in sessions
         ], return_exceptions=False)
+        log("All boards stopped; back in PREPARE")
         await asyncio.gather(*[s.stop_stream() for s in sessions],
                              return_exceptions=True)
         return sessions, t_anchor
     finally:
-        # A normal path already moved RECORDING -> ARMED. On an exception, make
+        # A normal path already moved RECORDING -> PREPARE. On an exception, make
         # a best-effort transition to FAULT so no connected board silently keeps
         # appending sensor data after the coordinated session has failed.
         await asyncio.gather(*[

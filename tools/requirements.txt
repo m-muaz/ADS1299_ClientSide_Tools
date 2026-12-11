@@ -11,13 +11,14 @@ packaging==25.0
 pandas>=2.0
 pillow==11.3.0
 psutil==7.2.2
-pygame==2.6.1
 pyparsing==3.2.3
 PyQt5==5.15.11
 PyQt5-Qt5==5.15.2
 PyQt5_sip==12.17.0
 pyserial==3.5
 python-dateutil==2.9.0.post0
+pywebview==6.2.1
+PyYAML==6.0.3
 scipy==1.15.3
 six==1.17.0
 typing_extensions==4.14.1

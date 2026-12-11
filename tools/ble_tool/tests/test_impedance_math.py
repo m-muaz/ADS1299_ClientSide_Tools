@@ -6,6 +6,7 @@ The point of these is that the whole measurement chain -- injected square wave
 board, so a regression in the math shows up here rather than in a session.
 """
 
+import argparse
 import asyncio
 import io
 import math
@@ -157,10 +158,13 @@ class InterferenceTests(unittest.TestCase):
         def interferer(i):
             return 4000.0 * math.sin(2 * math.pi * TONE * i / FS + 1.1)
 
-        baseline_counts = counts_for(0.0, 512, series_ohm=0.0, extra=interferer)
+        # Generate at the current the config analyses with, not counts_for's 6 nA.
+        baseline_counts = counts_for(0.0, 512, current=config.current_a,
+                                     series_ohm=0.0, extra=interferer)
         baseline_bin = proto.goertzel_amplitude(baseline_counts, TONE, FS)
 
-        measured = rows_for(1, counts_for(10e3, 512, extra=interferer))
+        measured = rows_for(1, counts_for(10e3, 512, current=config.current_a,
+                                          extra=interferer))
         naive = imp.analyse_window(measured, 1, config)
         corrected = imp.analyse_window(measured, 1, config, baseline_bin)
 
@@ -197,14 +201,47 @@ class VerdictTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def test_default_current_is_24ua(self):
-        # The sweep default moved from the firmware's idle 6 nA (LOFF=0x02,
-        # still asserted by proto.LOFF_DEFAULT) to 24 uA for better SNR against
-        # typical dry/hydrogel electrode impedances. loff_register() packs the
-        # comparator threshold and 31.2 Hz tone unchanged.
-        self.assertEqual(imp.ImpedanceConfig().current_code, proto.LOFF_MAG_24UA)
+    def test_default_current_is_6na(self):
+        # The smallest source the ADS1299 has, the same as the firmware's idle
+        # LOFF (0x02, proto.LOFF_DEFAULT). It was 24 nA for SNR, and once read
+        # 24 uA, which rails gain 24 above ~7 kOhm (every real electrode OPEN)
+        # and exceeds the IEC 60601-1 patient auxiliary current limit.
+        # loff_register() packs the comparator threshold and 31.2 Hz tone
+        # unchanged.
+        self.assertEqual(imp.ImpedanceConfig().current_code, proto.LOFF_MAG_6NA)
         self.assertEqual(imp.ImpedanceConfig().loff_register,
-                         proto.loff_register(current=proto.LOFF_MAG_24UA))
+                         proto.loff_register(current=proto.LOFF_MAG_6NA))
+        self.assertEqual(imp.ImpedanceConfig().loff_register, proto.LOFF_DEFAULT)
+        self.assertLess(imp.ImpedanceConfig().current_a, 10e-6)
+
+    def test_cli_defaults_come_from_the_config(self):
+        # The dataclass is the one place the defaults live: parsing no flags
+        # must give back exactly ImpedanceConfig(), so the two cannot drift.
+        parser = argparse.ArgumentParser()
+        imp.add_cli_arguments(parser)
+        parsed = imp.config_from_args(parser.parse_args([]))
+        default = imp.ImpedanceConfig()
+        for name in ("current_code", "good_kohm", "warn_kohm"):
+            self.assertEqual(getattr(parsed, name), getattr(default, name), name)
+
+    def test_set_defaults_overrides_and_a_flag_beats_it(self):
+        # How ble_data_provider.py applies its tuning block.
+        parser = argparse.ArgumentParser()
+        imp.add_cli_arguments(parser)
+        parser.set_defaults(current="24nA", good_kohm=30.0, warn_kohm=150.0)
+        tuned = imp.config_from_args(parser.parse_args([]))
+        self.assertEqual(tuned.current_code, proto.LOFF_MAG_24NA)
+        self.assertEqual((tuned.good_kohm, tuned.warn_kohm), (30.0, 150.0))
+        flagged = imp.config_from_args(
+            parser.parse_args(["--current", "6nA", "--warn-kohm", "250"]))
+        self.assertEqual(flagged.current_code, proto.LOFF_MAG_6NA)
+        self.assertEqual((flagged.good_kohm, flagged.warn_kohm), (30.0, 250.0))
+
+    def test_current_name_round_trips(self):
+        for name, code in imp.CURRENT_CHOICES.items():
+            self.assertEqual(imp.current_name(code), name)
+        with self.assertRaises(ValueError):
+            imp.current_name(0x01)
 
     def test_comparators_are_off_by_default(self):
         # The current source is gated by LOFF_SENSP/SENSN, not by PD_LOFF_COMP,
@@ -375,7 +412,10 @@ class SweepTests(unittest.TestCase):
         targets = {1: 5e3, 2: 15e3, 3: 60e3, 4: 300e3,
                    5: 8e3, 6: 12e3, 7: 25e3, 8: None}
         session = FakeSession(targets)
-        result = asyncio.run(imp.sweep(session, imp.ImpedanceConfig()))
+        # Thresholds pinned so the targets land in every verdict band; the
+        # defaults are tuning values and move.
+        result = asyncio.run(imp.sweep(
+            session, imp.ImpedanceConfig(good_kohm=20.0, warn_kohm=100.0)))
 
         self.assertIsNone(result.error)
         # OpenBCI mode reports 8 electrodes + the SRB2 reference. The powered
@@ -583,14 +623,21 @@ class SweepTests(unittest.TestCase):
         self.assertIsNone(result.skipped)
         self.assertFalse(result.ready)
 
-    def test_default_servo_mode_leaves_the_topology_registers_alone(self):
+    def test_default_servo_mode_starts_on_0xff_and_only_withdraws_at_the_end(self):
         session = FakeSession({ch: 5e3 for ch in range(1, 9)},
                               reference_ohm=9e3)
+        session.acquisition_bias = (0x40, 0x40)   # a mask a preflight left
         result = asyncio.run(imp.sweep(session, imp.ImpedanceConfig()))
 
-        # No topology block at all: CONFIG3/CHnSET/BIAS_SENS* stay as
-        # init_ads1299() left them, which is the point of this mode.
-        self.assertEqual(session.topologies, [])
+        # One topology write, at the start: 0xFF/0xFF, everything else as in
+        # acquisition. Nothing writes the stored 0x40 back at the end -- the
+        # last request just withdraws the injection.
+        self.assertEqual(session.topologies, [imp.SERVO_SWEEP_TOPOLOGY])
+        self.assertEqual((session.topologies[0].bias_sensp,
+                          session.topologies[0].bias_sensn), (0xFF, 0xFF))
+        self.assertTrue(session.topologies[0].is_acquisition())
+        self.assertEqual(session.applied[-1],
+                         (proto.LOFF_DEFAULT, 0x00, 0x00, 0x00))
         self.assertEqual(session.config3, proto.CONFIG3_DEFAULT)
         # One-sided injection: the bias amplifier takes the return.
         self.assertEqual(injecting_pairs(session),
@@ -599,6 +646,29 @@ class SweepTests(unittest.TestCase):
             target = 9e3 if channel.is_reference else 5e3
             self.assertAlmostEqual(channel.impedance_ohm / target, 1.0,
                                    delta=0.02)
+
+    def test_unknown_masks_are_asked_for_not_crashed_on(self):
+        # The provider's acquisition_bias is None until its first CMD_ACQ_BIAS
+        # query (e.g. with --skip-preflight); unpacking None used to raise.
+        class Asking(FakeSession):
+            acquisition_bias = None
+            queries = 0
+
+            async def query_acquisition_bias(self):
+                self.queries += 1
+                return (0x40, 0x40)
+
+        servo = Asking({ch: 5e3 for ch in range(1, 9)})
+        result = asyncio.run(imp.sweep(servo, imp.ImpedanceConfig()))
+        self.assertIsNone(result.error)
+        self.assertEqual(servo.topologies, [imp.SERVO_SWEEP_TOPOLOGY])
+        self.assertEqual(servo.queries, 0)
+
+        biasin = Asking({ch: 5e3 for ch in range(1, 9)})
+        asyncio.run(imp.sweep(biasin, biasin_config()))
+        self.assertEqual(biasin.queries, 1)
+        last = biasin.topologies[-1]
+        self.assertEqual((last.bias_sensp, last.bias_sensn), (0x40, 0x40))
 
     def test_the_topology_is_restored_on_the_way_out(self):
         session = FakeSession({ch: 5e3 for ch in range(1, 9)})

@@ -1,0 +1,21 @@
+bench:
+  study_config: app/config/study_subset.yaml   # monitor and devices.<monitor.device>.name_prefix come from here
+  session_root: ./bench_sessions
+  scan_timeout_sec: 5.0
+  command_timeout_sec: 3.0
+  state_poll_sec: 1.0
+  stats_log_sec: 5.0
+  rate_window_sec: 5.0
+  log_ring_lines: 1000
+  packet_log: true
+  window_size: [1280, 900]
+  exit_action_if_recording: detach     # detach | stop; detach never silently stops a recording
+  display:                             # bench display only: raw counts, quality metrics and the study page are never filtered
+    notch_hz: 60                       # 0 (off) | 50 | 60
+    band: "1-50"                       # off | 1-50 | 5-50 | 7-13 | 15-50
+    window_sec: 10                     # 1 | 5 | 10 | 20 | 30
+  relay:                               # UDP copy of the raw counts for OpenBCI GUI (firmware wire format); bench only
+    enabled: true
+    host: 127.0.0.1
+    port: 6677
+    allow_non_loopback: false          # a non-loopback host needs this set to true

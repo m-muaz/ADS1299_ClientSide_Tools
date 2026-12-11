@@ -28,6 +28,9 @@ CMD_SET_TIME = 0x04
 CMD_SET_TIME_AT = 0x05
 CMD_LEADOFF = 0x06
 CMD_SESSION_STATE = 0x07
+CMD_ACQ_BIAS = 0x08
+CMD_META_IMPEDANCE = 0x09
+CMD_SD_EXPORT = 0x0A
 
 # CMD_TIME_SYNC reply: [0x03][uint64 recv_us LE][uint64 send_us LE]
 TIME_SYNC_REPLY = struct.Struct("<BQQ")
@@ -73,7 +76,88 @@ LEADOFF_STATUS_TEXT = {
     LEADOFF_STATUS_ERROR: "device error",
 }
 
+# CMD_ACQ_BIAS (0x08): the acquisition BIAS sense masks -- which inputs feed the
+# bias loop in normal acquisition and every restore. Boots as 0xFF/0xFF; kept
+# across disconnects and session-state changes, not across a reboot; logged to
+# log.txt and meta.txt by the firmware. See ble_module.h.
+#   Query: [0x08]                          Set: [0x08][bias_sensp][bias_sensn]
+#   ACK:   [0x08][status][bias_sensp][bias_sensn]
+ACQ_BIAS_QUERY = bytes([CMD_ACQ_BIAS])
+ACQ_BIAS_SET = struct.Struct("<BBB")
+ACQ_BIAS_ACK = struct.Struct("<BBBB")
+ACQ_BIAS_ACK_SIZE = ACQ_BIAS_ACK.size                   # 4
+
+ACQ_BIAS_STATUS_OK = 0
+ACQ_BIAS_STATUS_BAD_LENGTH = 1
+ACQ_BIAS_STATUS_TIMEOUT = 2
+ACQ_BIAS_STATUS_MISMATCH = 3
+ACQ_BIAS_STATUS_ERROR = 4
+ACQ_BIAS_STATUS_RECORDING = 5
+
+ACQ_BIAS_STATUS_TEXT = {
+    ACQ_BIAS_STATUS_OK: "applied",
+    ACQ_BIAS_STATUS_BAD_LENGTH: "bad request length",
+    ACQ_BIAS_STATUS_TIMEOUT: "board not sampling (pump timeout)",
+    ACQ_BIAS_STATUS_MISMATCH: "register readback mismatch",
+    ACQ_BIAS_STATUS_ERROR: "device error",
+    ACQ_BIAS_STATUS_RECORDING: "refused while RECORDING or a start is scheduled",
+}
+
+# CMD_META_IMPEDANCE (0x09): one electrode's impedance, written by the firmware
+# to meta.txt so a recording's contact quality is on the card next to its data.
+#   Request: [0x09][source][channel][verdict][uint16 current_na][float32 ohm]
+#            channel 0 is the reference electrode; ohm < 0 means railed.
+#   ACK:     [0x09][status]
+META_IMPEDANCE = struct.Struct("<BBBBHf")
+META_IMPEDANCE_SIZE = META_IMPEDANCE.size              # 10
+META_IMPEDANCE_ACK_SIZE = 2
+assert META_IMPEDANCE_SIZE == 10
+
+META_SOURCE_PREFLIGHT = 0
+META_SOURCE_MANUAL = 1
+META_VERDICT_CODES = {"GOOD": 0, "WARN": 1, "FAIL": 2, "OPEN": 3}
+META_REFERENCE_CHANNEL = 0
+
+META_IMPEDANCE_STATUS_OK = 0
+META_IMPEDANCE_STATUS_TEXT = {
+    0: "ok",
+    1: "bad request length",
+    2: "bad value",
+}
+
+# CMD_SD_EXPORT (0x0A): send every SD file over the USB-UART (3 Mbps, the SDX1
+# protocol of tools/sd_reader/sd_uart_download.py). PREPARE only. On OK the
+# board closes its files, stops sampling, turns BLE off and exports, then goes
+# back to PREPARE and restarts BLE without a reboot; the host reconnects.
+# Open the serial port first.
+#   Request: [0x0A]     ACK: [0x0A][status]
+SD_EXPORT_REQUEST = bytes([CMD_SD_EXPORT])
+SD_EXPORT_ACK_SIZE = 2
+SD_EXPORT_STATUS_OK = 0
+SD_EXPORT_STATUS_TEXT = {
+    0: "ok",
+    1: "refused: RECORDING, a start is scheduled, or already exporting",
+    2: "no SD card",
+    3: "could not start the export task",
+}
+
+
+def meta_impedance_frame(source, channel, verdict, impedance_ohm, current_na):
+    """Pack one CMD_META_IMPEDANCE request. A railed or non-finite reading
+    goes out as -1 so the firmware writes "railed"."""
+    ohm = float(impedance_ohm)
+    if ohm != ohm or ohm in (float("inf"), float("-inf")) or ohm < 0:
+        ohm = -1.0
+    return META_IMPEDANCE.pack(
+        CMD_META_IMPEDANCE, source, channel, META_VERDICT_CODES[verdict],
+        max(0, min(0xFFFF, int(round(current_na)))), ohm)
+
+
 # General session control shared by the one-board and multi-board clients.
+# PREPARE: stream live, nothing on SD. RECORDING: the ADS file is open and keeps
+# recording through a BLE disconnect. A RECORDING request must be a scheduled
+# start and is accepted from PREPARE only; PREPARE (stop) and FAULT are
+# accepted from any state and close the ADS file.
 # Request: [cmd][state][flags][double requested_unix][double target_uptime]
 # ACK:     [cmd][status][current_state][flags][double unix][double uptime]
 SESSION_STATE_SET = struct.Struct("<BBBdd")
@@ -82,11 +166,9 @@ SESSION_STATE_ACK = struct.Struct("<BBBBdd")
 SESSION_STATE_ACK_SIZE = SESSION_STATE_ACK.size        # 20
 assert SESSION_STATE_SET_SIZE == 19 and SESSION_STATE_ACK_SIZE == 20
 
-SESSION_QUALIFYING = 0
-SESSION_ARMED = 1
-SESSION_SETTLING = 2
-SESSION_RECORDING = 3
-SESSION_FAULT = 4
+SESSION_PREPARE = 0
+SESSION_RECORDING = 1
+SESSION_FAULT = 2
 SESSION_QUERY = 0xFF
 SESSION_FLAG_SCHEDULED = 0x01
 
@@ -97,9 +179,7 @@ SESSION_STATUS_STORAGE_ERROR = 3
 SESSION_STATUS_TIMEOUT = 4
 
 SESSION_STATE_NAMES = {
-    SESSION_QUALIFYING: "QUALIFYING",
-    SESSION_ARMED: "ARMED",
-    SESSION_SETTLING: "SETTLING",
+    SESSION_PREPARE: "PREPARE",
     SESSION_RECORDING: "RECORDING",
     SESSION_FAULT: "FAULT",
     SESSION_QUERY: "QUERY",
@@ -193,7 +273,9 @@ CHNSET_GAIN_1X = 0x00
 CHNSET_GAIN_24X = 0x60
 CHNSET_SRB2_CLOSED = 0x08
 CHNSET_MUX_NORMAL = 0x00
+CHNSET_MUX_SHORTED = 0x01          # 001: both PGA inputs shorted (noise floor)
 CHNSET_MUX_BIAS_MEAS = 0x02        # 010: read BIASIN w.r.t. BIASREF
+CHNSET_MUX_TESTSIG = 0x05          # 101: internal test signal (CONFIG2 INT_CAL=1)
 CHNSET_MUX_BIAS_DRP = 0x06         # 110: drive BIASIN onto the P node
 CHNSET_MUX_BIAS_DRN = 0x07         # 111: drive BIASIN onto the N node
 
@@ -273,9 +355,15 @@ class LeadoffTopology(NamedTuple):
     chn_value: int = CHNSET_ACQUISITION           # value for those CHnSET
 
     @classmethod
-    def acquisition(cls):
-        """Every topology register back to what init_ads1299() wrote."""
-        return cls(chn_mask=0xFF, chn_value=CHNSET_ACQUISITION)
+    def acquisition(cls, bias_sensp=BIAS_SENSP_ACQUISITION,
+                    bias_sensn=BIAS_SENSN_ACQUISITION):
+        """Every topology register back to what init_ads1299() wrote.
+
+        Pass the board's acquisition BIAS masks (CMD_ACQ_BIAS) when a host has
+        narrowed them, so a restore lands on that baseline rather than 0xFF.
+        """
+        return cls(bias_sensp=bias_sensp, bias_sensn=bias_sensn,
+                   chn_mask=0xFF, chn_value=CHNSET_ACQUISITION)
 
     @classmethod
     def biasin_return(cls, carrier_channel):

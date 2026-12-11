@@ -32,10 +32,28 @@ class FrameTests(unittest.TestCase):
         opcodes = {proto.CMD_START_STREAM, proto.CMD_STOP_STREAM,
                    proto.CMD_TIME_SYNC, proto.CMD_SET_TIME,
                    proto.CMD_SET_TIME_AT, proto.CMD_LEADOFF,
-                   proto.CMD_SESSION_STATE}
-        self.assertEqual(len(opcodes), 7)
+                   proto.CMD_SESSION_STATE, proto.CMD_ACQ_BIAS,
+                   proto.CMD_META_IMPEDANCE}
+        self.assertEqual(len(opcodes), 9)
         self.assertEqual(proto.CMD_LEADOFF, 0x06)
         self.assertEqual(proto.CMD_SESSION_STATE, 0x07)
+
+    def test_meta_impedance_frame_fits_the_command_characteristic(self):
+        frame = proto.meta_impedance_frame(
+            proto.META_SOURCE_PREFLIGHT, 3, "WARN", 45_600.0, 24.0)
+        self.assertEqual(len(frame), proto.META_IMPEDANCE_SIZE)
+        self.assertLessEqual(len(frame), 20)
+        self.assertEqual(frame[:4], bytes([0x09, 0, 3, 1]))
+        _op, _src, _ch, _v, current_na, ohm = proto.META_IMPEDANCE.unpack(frame)
+        self.assertEqual(current_na, 24)
+        self.assertAlmostEqual(ohm, 45_600.0, places=1)
+
+    def test_meta_impedance_frame_sends_railed_and_inf_as_minus_one(self):
+        for ohm in (float("inf"), float("nan"), -5.0):
+            frame = proto.meta_impedance_frame(
+                proto.META_SOURCE_MANUAL, proto.META_REFERENCE_CHANNEL,
+                "OPEN", ohm, 6.0)
+            self.assertEqual(proto.META_IMPEDANCE.unpack(frame)[5], -1.0)
 
     def test_session_state_frames_fill_but_do_not_exceed_default_mtu(self):
         request = proto.SESSION_STATE_SET.pack(
@@ -43,7 +61,7 @@ class FrameTests(unittest.TestCase):
             proto.SESSION_FLAG_SCHEDULED, 1_800_000_000.0, 123.5)
         ack = proto.SESSION_STATE_ACK.pack(
             proto.CMD_SESSION_STATE, proto.SESSION_STATUS_OK,
-            proto.SESSION_ARMED, proto.SESSION_FLAG_SCHEDULED,
+            proto.SESSION_PREPARE, proto.SESSION_FLAG_SCHEDULED,
             1_800_000_000.0, 123.5)
         self.assertEqual(len(request), 19)
         self.assertEqual(len(ack), 20)

@@ -27,7 +27,7 @@ class SdUartDownloadTests(unittest.TestCase):
 
     def test_safe_output_path_preserves_subdirectories(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()   # macOS: /var -> /private/var
             target = sd_uart_download.safe_output_path(root, "logs/session.bin")
             self.assertEqual(target, root / "logs" / "session.bin")
 

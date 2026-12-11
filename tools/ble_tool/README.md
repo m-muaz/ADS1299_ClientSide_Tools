@@ -37,20 +37,28 @@ SD 卡是权威记录，BLE 只作实时监看；信任 BLE CSV 前请先检查 
 固件对单板和任意数量多板使用同一组状态：
 
 ```text
-QUALIFYING -> ARMED -> SETTLING -> RECORDING
-                              \-> FAULT
+PREPARE ──预约开始──▶ RECORDING ──stop──▶ PREPARE
+   ▲                     │
+   └──────── FAULT ◀─────┘（文件无法创建 / 多板屏障失败）
 ```
 
-- `QUALIFYING`：允许阻抗注入；ADS 继续采样并通过 BLE 返回，但不写 ADS `.bin`。
-- `ARMED`：阻抗已通过，固件恢复并验证普通采集拓扑；BLE 开、ADS `.bin` 关。
-- `SETTLING`：接公共参考并等待稳定；BLE 开、ADS `.bin` 仍关。
-- `RECORDING`：lead-off 必须关闭；此时才创建 `A1299_XX.bin` 并写传感器记录。
-- `FAULT`：撤销 lead-off 并关闭 ADS 数据文件；`meta.txt` / `log.txt` 仍工作。
+- `PREPARE`（0）：ADS 继续采样并通过 BLE 返回，允许阻抗注入和设置 BIAS 掩码，但不写
+  ADS `.bin`。信号检查、阻抗、BIAS 自动设置都在这里做。
+- `RECORDING`（1）：只能从 `PREPARE` 以**预约开始**（flags bit0）进入，固件先恢复并验证
+  普通采集拓扑，到点才创建新的 `A1299_XX.bin`。录制中拒绝 lead-off 注入和改 BIAS；
+  **BLE 断开不影响录制**，重连后沿用 `RECORDING`。
+- 回到 `PREPARE`：任何状态都可以，若在录制则刷新并关闭 `.bin`（不会再续写），
+  `meta.txt` 记 `close <文件>`；下次录制是 `A1299_<N+1>.bin`。
+- `FAULT`（2）：撤销 lead-off 并关闭 ADS 数据文件；`meta.txt` / `log.txt` 仍工作，
+  发 `PREPARE` 回到正常。
+
+多板的"同步"不是固件状态：`multi_exg_recorder.py` 在 `PREPARE` 里完成锚定，再给
+所有板发同一个未来起点。预约一旦被接受，板子的前端就已锁定（等同录制中的拒绝规则）。
 
 所有状态改变都写入 `meta.txt`，`SESSION_STATE` 行也写入 `log.txt`。ADS 文件头保持
 36 字节 ABI 不变：因为文件到 `RECORDING` 才创建，`boot_uptime_s` 和
 `uptime_at_sync` 都是电脑请求的录制起点在该板本地时钟上的值；`unix_time_at_sync`
-就是按 `8` 开始录制时电脑发送的 Unix 起点。
+就是按 `r` 开始录制时电脑发送的 Unix 起点。
 
 ### 单板已知电阻测试
 
@@ -62,12 +70,12 @@ QUALIFYING -> ARMED -> SETTLING -> RECORDING
 python tools/ble_tool/ble_data_provider.py --current 24uA --channels 1
 ```
 
-4. 菜单按 `6` 扫阻抗。通过后仍停在 `QUALIFYING`，方便人工确认结果；确认可用后按
-   `a` 进入 `ARMED`，且 SD 仍无 ADS 数据。
-5. 菜单按 `7` 标记 `SETTLING`，再按 `8`。电脑会安排约 1.5 秒后的起点并查询 ACK；
-   只有确认 `RECORDING` 后才开始写 ADS `.bin`。
-6. 菜单按 `9` 正常退出会先回到 `ARMED`、刷新并关闭数据文件。若只想关闭电脑端查看器、
-   让板子继续录 SD，则在 `RECORDING` 后按 `d` detach。
+4. 连上后自动预检（见下文），菜单按 `6` 可再扫一次阻抗。每次结果都写进板上
+   `meta.txt`（每个电极一行 `impedance ...`）；此时 SD 仍无 ADS 数据。
+5. 菜单按 `r`。电脑会安排约 1.5 秒后的起点并查询 ACK；只有确认 `RECORDING` 后才
+   开始写 ADS `.bin`。
+6. 按 `q` 只断开电脑端，板子继续录 SD。要结束录制，重新连接后按 `s`：板子回到
+   `PREPARE`、刷新并关闭数据文件。
 7. 检查已知电阻读数（板上默认还扣除 2.2 kΩ 串联保护电阻），并核对 `meta.txt`、
    `log.txt` 和二进制首条记录时间。
 
@@ -84,10 +92,11 @@ python tools/ble_tool/multi_exg_recorder.py `
   --duration 60
 ```
 
-两板本地阻抗通过后均进入 `ARMED`。脚本保持 BLE 数据流，等待人工接公共参考，经过
-settling 后执行原有 RTT 补偿时间锚定。随后它向两板发送同一个未来 Unix 起点和各自不同
-的本地 uptime；只有两板都查询为 `RECORDING` 才放行电脑端 CSV。结束时两板回到
-`ARMED` 并关闭 ADS 文件。可用以下命令检查共同锚点：
+脚本按 `PREPARE → SYNC → RECORDING` 三段打印进度。`PREPARE`：两板测本地阻抗，
+结果写进各自的 `meta.txt`。`SYNC`：保持 BLE 数据流，等待人工接公共参考，经过
+settling 后执行原有 RTT 补偿时间锚定，再向两板发送同一个未来 Unix 起点和各自不同
+的本地 uptime（板子在此期间都停在 `PREPARE`）；只有两板都查询为 `RECORDING` 才放行
+电脑端 CSV。结束时两板回到 `PREPARE` 并关闭 ADS 文件。可用以下命令检查共同锚点：
 
 ```powershell
 python tools/data_processing/verify_ads_anchor.py --start-tolerance-us 1 boardA/A1299_00.bin boardB/A1299_00.bin
@@ -114,7 +123,7 @@ python tools/ble_tool/ble_data_provider.py --impedance      # 或连上后在菜
 输出形如：
 
 ```text
-Board A(..3A7C)   6 nA @ 31.25 Hz, 2.048 s/ch, series 2200 ohm, return via bias servo
+Board A(..3A7C)   24 nA @ 31.25 Hz, 2.048 s/ch, series 2200 ohm, return via bias servo
     ch    impedance  verdict
   SRB2    8.90 kohm  GOOD    (read on ch1)
      1    12.4 kohm  GOOD
@@ -128,7 +137,7 @@ Board A(..3A7C)   6 nA @ 31.25 Hz, 2.048 s/ch, series 2200 ohm, return via bias 
 八个 `LOFF_SENSN` 通道趟的读数，但正常录制仍然不可用：
 
 ```text
-Board A(..3A7C)   6 nA @ 31.25 Hz, 2.048 s/ch, series 2200 ohm, return via bias servo
+Board A(..3A7C)   24 nA @ 31.25 Hz, 2.048 s/ch, series 2200 ohm, return via bias servo
     ch    impedance  verdict
      1    12.4 kohm  GOOD
      ...
@@ -199,7 +208,10 @@ python tools/ble_tool/multi_exg_recorder.py --boards tools/ble_tool/boards.json 
 - 输出重定向到文件时会自动改成逐帧顺序打印，不会往日志里塞终端控制码。
 
 任何一块板不合格时会中止会话；确实要照录可加 `--ignore-impedance`。
-阈值用 `--good-kohm` / `--warn-kohm` 调整，`--fast-impedance` 把每通道的
+阈值用 `--good-kohm` / `--warn-kohm` 调整。`ble_data_provider.py` 的电流和两个阈值集中在
+文件开头的调参区（`IMPEDANCE_CURRENT` = 6 nA、`IMPEDANCE_GOOD_KOHM` = 100、
+`IMPEDANCE_WARN_KOHM` = 200），改那里就同时作用于连接预检、`p`、`6`、`m`；命令行参数只覆盖
+当次运行。其他工具用 `impedance.ImpedanceConfig` 里的默认值。`--fast-impedance` 把每通道的
 稳定时间和测量窗口都减半，`--series-ohm` 扣除板上输入保护电阻（本板 2.2 kΩ，
 已是默认值）。
 
@@ -238,9 +250,11 @@ Figure 18 里 SRB1 接在 MUX **下游**，和任何电流源都不共节点；S
 被测 INxN → 电极 k → 人体 → BIAS 电极 → 保持上电的 BIASOUT 输出级
 ```
 
-阻抗命令只改 `LOFF/CONFIG4/LOFF_SENSP/LOFF_SENSN`，不改 `CONFIG3`、
-`BIAS_SENSP/N`、`CHnSET` 或 `LOFF_FLIP`。测量期间沿用正常采集的 BIAS 环路，因此要求
-板上 BIASOUT↔BIASINV 外部反馈/补偿网络正确连接。通道扫描每次只开一个 `LOFF_SENSN` 位；
+每次扫描开始都把 `BIAS_SENSP/N` 切到 `0xFF`（`impedance.SERVO_SWEEP_TOPOLOGY`，8 通道全
+参与），`CONFIG3`、`CHnSET`、`LOFF_FLIP` 保持采集值，因此要求板上 BIASOUT↔BIASINV 外部
+反馈/补偿网络正确连接。菜单 6 和 `m` 结束时只撤掉注入电流、不更新 mask：芯片停在 `0xFF`，
+板子存储的采集 mask 不变，下次开始录制、进入 FAULT 或断连时固件会自动写回存储值。只有
+preflight 会设新 mask（见下文"预检"）。通道扫描每次只开一个 `LOFF_SENSN` 位；
 参考扫描只开一个 `LOFF_SENSP` 位。
 
 `--return-path biasin` 是保留的可选实验模式，它才使用下面的改线：
@@ -310,6 +324,26 @@ lead-off 电流的精度只有 **±20%**（"Current accuracy"），不是公式�
 
 ## 单板：`ble_data_provider.py`
 
+菜单按板子的会话状态分两段，只显示当前能用的命令：
+
+| 状态 | 命令 |
+|---|---|
+| `PREPARE`（连上后默认；SD 和电脑端都不记录） | `p` 预检、`o` 放行、`6` 阻抗、`m` 连续监视、`r` 开始录制、`d` 经 USB 读卡（见下文） |
+| `RECORDING` | `s` 停止（回到 `PREPARE`）、`3`/`4` 电脑端 CSV 副本开/关 |
+| `PREPARE` 或 `RECORDING` | `f` 面部表情提示（见下文） |
+| 任何时候 | `1`/`2` UDP 转发开/关、`5` 日志、`q` 断开 |
+
+启动后的扫描列表默认只显示名字以 `ESP` 开头的设备（不分大小写；板子广播名是 `ESP_SPP_SERVER_XXXX`），
+被过滤掉的数量会显示出来。扫描界面里按 `a` 在“全部设备”和“只看 `ESP*`”之间切换（不重新扫描），
+`r` 重新扫描。`--scan-prefix` 改前缀，`--scan-prefix ""` 不过滤。
+
+**Esc 回到主菜单**：`d` 的文件选择（一个都不拷）、`f` 的两个问题、日志视图（`5`）、连续监视（`m`），
+以及每个命令结束后的 `Enter / Esc = back to the menu`，按 Esc 都直接回主菜单（不用再按回车）。
+在主菜单本身按 Esc 没有作用。方向键不会被当成 Esc。
+
+`q` 只断开电脑端：录制中按 `q`，板子继续录 SD，下次连上会显示 `RECORDING`，按 `s` 结束。
+断线重连期间，需要板子应答的命令会被拒绝。
+
 ```powershell
 python tools/ble_tool/ble_data_provider.py
 # 对已被 multi_exg_recorder.py 锚定的板卡，必须加 --no-set-time，
@@ -317,9 +351,84 @@ python tools/ble_tool/ble_data_provider.py
 python tools/ble_tool/ble_data_provider.py --no-set-time
 ```
 
+### 读 SD 卡：菜单 `d` / `read`（`CMD_SD_EXPORT 0x0A`）
+
+板子连着 USB 线、处于 `PREPARE` 时按 `d`。不用读卡器，也不用重烧固件：
+
+1. 电脑打开**所有** USB-UART（CP210x / CH34x / FTDI），打开后先放 RTS 再放 DTR，避免 ESP32 自动复位电路把板子复位；
+   然后经 BLE 发 `0x0A`。`RECORDING`、已预约开始或已在导出时板子拒绝。
+2. 板子回 ACK 后关闭 SD 上的文件、停止采样、**断开蓝牙并停止广播**（协议栈保持运行），读卡期间 provider 不重连。
+   ACK 在弱链路上丢了时，provider 仍在 USB 上等板子的帧 8 s。
+3. 板子先发文件清单。清单只列 `*.txt` / `*.bin`（`log.txt`、`meta.txt`、`A1299_NN.bin`），系统文件夹
+   （`.Spotlight-V100`、`.fseventsd`、`.Trashes`、`System Volume Information`）和 `._*` 不显示：
+
+   ```text
+   SD card: 12 files  (+97 system files not shown)
+        1      15 KB  meta.txt
+        2     225 KB  log.txt
+        3     965 KB  A1299_00.bin
+      ...
+   Enter = all 12 · 3,5-7 = by number · q / Esc = none, back to the menu
+   Copy:
+   ```
+
+   回车 = 全部列出的文件；数字按编号挑（`12` = 只要第 12 个，`3,5-7` = 第 3、5、6、7 个）；`a` = 卡上所有文件；
+   `q` 或 **Esc** = 一个不要：板子把文件全部跳过、恢复采样并重新广播，蓝牙重连后直接回到主菜单，
+   不会留下空的 `sd_card_*` 目录。板子最多等 5 分钟。
+4. 哪个串口收到导出帧，就是这块板子的口（记住，下次直接用；macOS 上 `usbserial-130` 这类名字会变，不要写死）。
+   文件拷到 `<输出目录>/<日期>/sd_card_<时-分-秒>/`（默认 `./test/<YYYYMMDD>/`，和 `3` 的 CSV 同一处，
+   `OUTPUT_BASE_DIR` 可改），附 `manifest.json`（每个文件的大小和 CRC32、跳过的文件、重发帧数）。
+   坏帧自动重发。实测约 250 KB/s（3 Mbps 串口）。
+5. 结束后**不重启**：板子恢复日志、SD 写入和采样，回到 `PREPARE`，重新广播，provider 自动重连；
+   BIAS 掩码、对时、预检结果都保留。之后每次 `r` 照常新建 `A1299_NN.bin`，编号接着卡上已有的最大号。
+
+- **读之前关掉 `idf.py monitor`（`Ctrl+]`）或其他占着这个串口的终端**：macOS 允许多个进程同时打开同一个串口，
+  它会抢走一部分数据，读卡失败（`device reports readiness to read but returned no data`）。
+- 控制台本身就是 3 Mbps，导出直接沿用。串口速率两边要一致：固件 `CONFIG_ESP_CONSOLE_UART_BAUDRATE`、
+  电脑端 `SD_EXPORT_BAUD`，不一致时 HELLO 会直接报错。
+- 读卡期间菜单只显示警告和错误，其余日志按 `5` 查看。
+- `--sd-port` 指定串口（跳过自动识别），`--sd-out-dir` 改输出目录（每次读卡建一个带时间戳的子目录）。
+  协议细节见 [`tools/sd_reader/README.md`](../sd_reader/README.md)。
+
+```powershell
+python tools/ble_tool/ble_data_provider.py --sd-port COM7 --sd-out-dir D:\exg_sd
+```
+
+### 连接后的预检（`preflight.py`）
+
+`ble_data_provider.py` 连上板子、开流之后会自动跑一次预检（约 30 秒）。**没通过会自动打开
+override**（日志里留 WARNING，状态栏显示 `FAILED, override ON`），照样可以 `r` 录制；
+数据照常显示，方便边看边调电极。
+
+预检就是菜单 6 的阻抗扫描（不测 REF），外加按结果设置 BIAS 掩码，没有自检。
+只要有一个电极合格（GOOD/WARN）并且掩码设上了，预检就算通过。
+
+1. **阻抗**：和菜单 6 是同一个扫描（`impedance.sweep`、同一套参数），开头把 BIAS mask
+   切到 `0xFF`（8 通道全参与），不管上次 preflight 留下的是什么，保证每次选 mask 的测量条件
+   一样。**REF 既不测也不判**：测 REF 要往所有通道共用的 SRB2 总线打电流，实测之后一两分钟内
+   开始的扫描全部 OPEN。需要看 REF 时用菜单 6 加 `--reference-channel N`（N 选一个接了电极的
+   通道；默认 ch1，没接电极时 REF 一定显示 OPEN）。
+   电流默认 6 nA（`IMPEDANCE_CURRENT`），`--current`/`--good-kohm`/`--warn-kohm`/
+   `--channels` 照常可用。
+2. **BIAS 掩码（每次都设）**：不管预检过没过，GOOD/WARN 的电极都写进
+   `BIAS_SENSP/SENSN`（`CMD_ACQ_BIAS 0x08`）；一个合格的都没有就设 `0xFF`（全部通道，同开机
+   默认）。只有板子拒绝掩码命令（或扫描本身出错）时板上掩码才保持原样。固件把掩码当作采集基准：跨断连、跨会话状态保留，重启回到
+   `0xFF`；写入 `log.txt`/`meta.txt`，每次录制开始在 `meta.txt` 再记一次。菜单 6 和 `m`
+   从不更新它（它们扫描时切到 `0xFF`，结束只撤电流）。
+
+以前在阻抗和掩码之间还有一步自检（内部测试方波 + 输入短路，期间 BIAS 放大器断电），
+已删除：它让人体浮空好几秒，实测自检之后的扫描读数会错（接触着的电极显示 OPEN，
+还报过 ch5 引脚电压超出电源轨），而同一块板子上菜单 6 是对的。
+
+没通过的原因会逐条列出（没有合格电极、掩码未生效、扫描出错）。
+菜单 `p` 重跑预检（通过后 override 自动关掉）。还没跑过预检时，录制仍然被挡住，用 `o`
+人工放行（日志里留 WARNING）。板子正在 RECORDING 时跳过预检。
+重连后会查询板上的掩码，若和预检设置的不同（板子重启过），预检作废、需要重跑。
+`--skip-preflight` 关掉预检和门控；`--legacy-board` 自动关掉。
+
 `exg_ble_protocol.py` 保存共用的 UUID、命令码、CRC16、分片重组、同步数学以及
 lead-off 寄存器打包和 Goertzel/阻抗计算，供两个客户端和测试使用；
-`impedance.py` 是扫描流程和 CLI 渲染。硬件验收脚本集中在 `validation/`。
+`impedance.py` 是扫描流程和 CLI 渲染；`preflight.py` 是连接后的阻抗 + BIAS 掩码流程。硬件验收脚本集中在 `validation/`。
 
 测试（纯单元测试，不需要硬件，也不依赖 bleak）：
 

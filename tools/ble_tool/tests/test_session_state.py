@@ -22,7 +22,7 @@ class FakeController:
         self.query_result = query_result
         self.query_error = query_error
         self.set_states = []
-        self.session_state = proto.SESSION_QUALIFYING
+        self.session_state = proto.SESSION_PREPARE
 
     async def query_session_state(self):
         if self.query_error is not None:
@@ -39,10 +39,9 @@ class FakeController:
 class SessionStateProtocolTests(unittest.TestCase):
     def test_state_values_are_stable(self):
         self.assertEqual(
-            [proto.SESSION_QUALIFYING, proto.SESSION_ARMED,
-             proto.SESSION_SETTLING, proto.SESSION_RECORDING,
-             proto.SESSION_FAULT],
-            [0, 1, 2, 3, 4])
+            [proto.SESSION_PREPARE, proto.SESSION_RECORDING,
+             proto.SESSION_FAULT, proto.SESSION_QUERY],
+            [0, 1, 2, 0xFF])
 
     def test_one_board_target_preserves_elapsed_time_from_anchor(self):
         board = FakeSession(anchor_uptime=100.25)
@@ -78,8 +77,8 @@ class SessionStateProtocolTests(unittest.TestCase):
         import asyncio
         asyncio.run(single.BLEController.adopt_or_initialize_session_state(
             controller))
-        self.assertEqual(controller.session_state, proto.SESSION_QUALIFYING)
-        self.assertEqual(controller.set_states, [proto.SESSION_QUALIFYING])
+        self.assertEqual(controller.session_state, proto.SESSION_PREPARE)
+        self.assertEqual(controller.set_states, [proto.SESSION_PREPARE])
 
 
 if __name__ == "__main__":

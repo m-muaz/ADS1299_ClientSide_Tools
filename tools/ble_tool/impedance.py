@@ -57,12 +57,23 @@ a wiring detail. Three arrangements are possible on this board:
 
   * **Powered BIAS output / servo** (`RETURN_SERVO`, the default):
 
-    This reproduces the OpenBCI V2 setup. The impedance command changes only
-    LOFF/CONFIG4/LOFF_SENSP/LOFF_SENSN; CONFIG3, BIAS_SENS*, CHnSET and
-    LOFF_FLIP remain in the normal acquisition state. A channel pass enables
+    This reproduces the OpenBCI V2 setup. Every sweep starts by putting the
+    full BIAS mask on (`SERVO_SWEEP_TOPOLOGY`, 0xFF/0xFF, all eight channels in
+    the bias loop), so the preflight, the manual sweep and the monitor always
+    measure under the same conditions; CONFIG3, CHnSET and LOFF_FLIP stay in
+    the normal acquisition state. At the end only the injection is withdrawn:
+    the manual sweep and the monitor never update the stored acquisition mask,
+    and the preflight sets a new one from its results. A channel pass enables
     one N-side source, and the powered BIAS output plus the BIAS electrode
     provide the return. The reference pass enables one P-side source on the
     shared SRB2 bus. This requires the normal external BIAS feedback network.
+
+    Sweep from a settled front end. On hardware (2026-11-11, only ch7 touched)
+    every sweep started right after the (since removed) preflight self-test,
+    which powered the BIAS amplifier down, read wrong -- with
+    the masks cleared the untouched electrodes came out 4.5-9.6 kOhm GOOD, on
+    0xFF even ch7 came out OPEN -- while the manual sweep on the same board,
+    0x5E or 0xFF, read the untouched ones OPEN and ch7 at 60 kOhm.
 
   * **BIAS electrode, reached through BIASIN** (`RETURN_BIASIN`, optional):
 
@@ -203,6 +214,15 @@ RETURN_BIASIN = "biasin"    # Optional: power the BIAS amp down and route BIASIN
                             # to a carrier channel's P node.
 RETURN_PATHS = (RETURN_SERVO, RETURN_BIASIN)
 
+# Every RETURN_SERVO sweep starts here, whichever tool runs it (preflight,
+# manual sweep, monitor): plain acquisition with all eight channels in the bias
+# loop (0xFF/0xFF, the firmware's boot default). At the end only the injection
+# is withdrawn; the mask is not written back. The board's stored acquisition
+# mask -- which only the preflight sets -- returns on the next recording start,
+# FAULT or disconnect, where the firmware restores any topology that differs.
+SERVO_SWEEP_TOPOLOGY = proto.LeadoffTopology.acquisition(
+    proto.BIAS_SENSP_ACQUISITION, proto.BIAS_SENSN_ACQUISITION)
+
 # CLI-facing names for the four current magnitudes the ADS1299 lead-off source
 # actually supports -- --current picks a key here, not an arbitrary value.
 CURRENT_CHOICES = {
@@ -211,6 +231,14 @@ CURRENT_CHOICES = {
     "6uA": proto.LOFF_MAG_6UA,
     "24uA": proto.LOFF_MAG_24UA,
 }
+
+
+def current_name(current_code):
+    """The CURRENT_CHOICES key for an ILEAD_OFF code, e.g. LOFF_MAG_6NA -> '6nA'."""
+    for name, code in CURRENT_CHOICES.items():
+        if code == current_code:
+            return name
+    raise ValueError("0x%02X is not an ILEAD_OFF[1:0] value" % current_code)
 
 VERDICT_GOOD = "GOOD"
 VERDICT_WARN = "WARN"
@@ -238,15 +266,24 @@ class ImpedanceConfig:
     measured data -- do not treat the defaults as a specification.
     """
 
-    current_code: int = proto.LOFF_MAG_24UA
+    # 6 nA, the smallest source the ADS1299 has (the firmware's idle value too).
+    # It was 24 nA for SNR; dropped to 6 nA so the source pushes inputs with no
+    # electrode on them a quarter as hard. 24 uA (LOFF_MAG_24UA) rails gain 24
+    # above ~7 kOhm and exceeds the IEC 60601-1 patient auxiliary current limit
+    # (10 uA): bench known-resistor test only, passed with --current 24uA.
+    #
+    # These are the library defaults: the CLI flags read theirs from here, and
+    # the other tools use them. ble_data_provider.py overrides current_code,
+    # good_kohm and warn_kohm from its own tuning block (IMPEDANCE_*).
+    current_code: int = proto.LOFF_MAG_6NA
     freq_code: int = proto.LOFF_FREQ_31p2HZ
     comp_th_code: int = proto.LOFF_COMP_TH_95_5
     enable_comparators: bool = False
     settle_s: float = SETTLE_SECONDS
     window_n: int = WINDOW_SAMPLES
     series_ohm: float = SERIES_OHM
-    good_kohm: float = 20.0
-    warn_kohm: float = 100.0
+    good_kohm: float = 100.0
+    warn_kohm: float = 200.0
     channels: tuple = (1, 2, 3, 4, 5, 6, 7, 8)
     # The SRB2 reference gets its own pass, read on this channel. The carrier
     # channel's own electrode carries no injected current, so its impedance does
@@ -529,6 +566,10 @@ async def sweep(session, config=None, on_progress=None):
     """
     config = config or ImpedanceConfig()
     result = BoardResult(label=session.label, config_summary=config.describe())
+    # Where a BIASIN sweep leaves the board: acquisition on the board's own BIAS
+    # masks. A servo sweep writes no topology, so it needs none.
+    acquisition = (await _acquisition_topology(session)
+                   if config.return_path == RETURN_BIASIN else None)
     total = config.settle_samples + config.window_n
 
     steps = len(config.channels) + (1 if config.measure_reference else 0)
@@ -552,7 +593,7 @@ async def sweep(session, config=None, on_progress=None):
         """
         if config.return_path != RETURN_BIASIN:
             return
-        await apply(0x00, 0x00, proto.LeadoffTopology.acquisition())
+        await apply(0x00, 0x00, acquisition)
         if not topology.is_acquisition():
             await apply(0x00, 0x00, topology)
 
@@ -595,6 +636,8 @@ async def sweep(session, config=None, on_progress=None):
         # baseline through it: the topology affects what sits at the tone
         # frequency, so a baseline captured in a different configuration would
         # subtract the wrong thing.
+        if config.return_path == RETURN_SERVO:
+            await apply(0x00, 0x00, SERVO_SWEEP_TOPOLOGY)
         await set_topology(config.topology_for(config.carrier_channel))
 
         # Baseline with injection off: whatever sits at the tone frequency
@@ -669,17 +712,39 @@ async def sweep(session, config=None, on_progress=None):
         # Best effort: a failure here is reported, never raised over the result.
         # The topology block goes back too -- a sweep that left CONFIG3 with the
         # bias amplifier down and a channel wired to BIASIN would silently
-        # corrupt every recording that followed.
+        # corrupt every recording that followed. A servo sweep only withdraws
+        # the injection and leaves the 0xFF mask on (see SERVO_SWEEP_TOPOLOGY).
         try:
             await session.apply_leadoff(
                 proto.LOFF_DEFAULT, 0x00, 0x00, 0x00,
-                topology=(proto.LeadoffTopology.acquisition()
+                topology=(acquisition
                           if config.return_path == RETURN_BIASIN else None))
         except Exception as exc:                            # noqa: BLE001
             if result.error is None:
                 result.error = "failed to restore lead-off registers: %s" % exc
 
     return result
+
+
+async def _acquisition_topology(session):
+    """The acquisition topology on the board's own BIAS masks (CMD_ACQ_BIAS).
+
+    Uses the masks the session already knows, asks the board when it does not
+    (`acquisition_bias` is None until the first query), and falls back to the
+    0xFF boot default for a session that cannot ask. A wrong guess is not
+    permanent: the firmware sees a topology that differs from its baseline and
+    puts the baseline back on the next disconnect or session-state change.
+    """
+    masks = getattr(session, "acquisition_bias", None)
+    query = getattr(session, "query_acquisition_bias", None)
+    if masks is None and query is not None:
+        try:
+            masks = await query()
+        except Exception:                                   # noqa: BLE001
+            masks = None
+    if masks is None:
+        masks = (proto.BIAS_SENSP_ACQUISITION, proto.BIAS_SENSN_ACQUISITION)
+    return proto.LeadoffTopology.acquisition(*masks)
 
 
 def _median_reading(readings):
@@ -742,6 +807,24 @@ async def _measure_reference(config, capture, measure, set_topology, baseline,
     reference = analyse_window(rows, read_on, config, baseline[read_on],
                                name=REFERENCE_LABEL)
     return reference, bias_from(rows, carrier)
+
+
+def meta_impedance_frames(channels, config, source):
+    """CMD_META_IMPEDANCE requests for these readings, one per electrode.
+
+    The reference row goes out as channel 0; the BIAS row is skipped because it
+    is not an input channel and is never in the recorded signal.
+    """
+    current_na = proto.LEADOFF_CURRENT_A[config.current_code] * 1e9
+    frames = []
+    for c in channels:
+        if c.is_bias:
+            continue
+        channel = proto.META_REFERENCE_CHANNEL if c.is_reference else c.channel
+        ohm = -1.0 if c.railed else c.impedance_ohm
+        frames.append(proto.meta_impedance_frame(
+            source, channel, c.verdict, ohm, current_na))
+    return frames
 
 
 def render_table(result):
@@ -1034,11 +1117,13 @@ def add_cli_arguments(parser):
                             "electrodes")
     group.add_argument("--ignore-impedance", action="store_true",
                        help="report impedance failures but continue anyway")
-    group.add_argument("--current", choices=list(CURRENT_CHOICES), default=None,
+    # Every default below is read from ImpedanceConfig, so the dataclass is the
+    # one place they live; a tool overrides them with parser.set_defaults().
+    defaults = ImpedanceConfig()
+    group.add_argument("--current", choices=list(CURRENT_CHOICES),
+                       default=current_name(defaults.current_code),
                        help="lead-off current magnitude, one of the four the "
-                            "ADS1299 supports (default: %s)"
-                            % [k for k, v in CURRENT_CHOICES.items()
-                               if v == ImpedanceConfig().current_code][0])
+                            "ADS1299 supports (default: %(default)s)")
     group.add_argument("--fast-impedance", action="store_true",
                        help="halve the settle and measurement windows")
     group.add_argument("--series-ohm", type=float, default=SERIES_OHM,
@@ -1075,13 +1160,13 @@ def add_cli_arguments(parser):
                             "marking the board unusable. Every channel is "
                             "measured either way; the reference row is reported "
                             "after the channel rows")
-    group.add_argument("--good-kohm", type=float, default=20.0,
-                       help="at or below this is GOOD (default: 20). A "
-                            "placeholder for in-ear dry electrodes -- tune it "
-                            "from your own measurements")
-    group.add_argument("--warn-kohm", type=float, default=100.0,
+    group.add_argument("--good-kohm", type=float, default=defaults.good_kohm,
+                       help="at or below this is GOOD (default: %(default)g). "
+                            "A placeholder for in-ear dry electrodes -- tune "
+                            "it from your own measurements")
+    group.add_argument("--warn-kohm", type=float, default=defaults.warn_kohm,
                        help="at or below this is WARN, above it is FAIL "
-                            "(default: 100). Also a placeholder")
+                            "(default: %(default)g). Also a placeholder")
     return group
 
 

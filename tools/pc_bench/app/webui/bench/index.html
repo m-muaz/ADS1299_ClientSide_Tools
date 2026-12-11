@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Device bench</title>
+<link rel="stylesheet" href="operator.css">
+<link rel="stylesheet" href="bench.css">
+</head>
+<body>
+<header>
+  <h1>Device bench</h1>
+  <span id="sim" class="banner" hidden>SIMULATED</span>
+  <span class="pills">
+    <span class="pill">link <b id="h-link">-</b></span>
+    <span class="pill">board <b id="h-board">-</b></span>
+    <span id="h-ads" class="pill err" hidden>ADS FILE ERROR</span>
+    <span class="pill">busy <b id="h-busy">-</b></span>
+  </span>
+</header>
+<div id="msg" class="error"></div>
+<div class="top">
+  <section class="panel" id="scan-panel">
+    <h2>1 Device</h2>
+    <div class="gate-row"><button id="b-rescan">Rescan</button><span id="scan-info" class="muted"></span></div>
+    <ul id="entries"></ul>
+    <div class="gate-row"><button id="b-connect">Connect</button><button id="b-disconnect">Disconnect</button></div>
+    <div id="flag-hint" class="muted"></div>
+    <div id="connect-reason" class="reason"></div>
+  </section>
+  <section class="panel" id="state-panel">
+    <h2>2 State</h2>
+    <div class="diagram">
+      <div class="diagram-title">Link</div>
+      <svg id="link-diagram" viewBox="0 0 760 80" role="img" aria-label="link state diagram"></svg>
+    </div>
+    <div class="diagram">
+      <div class="diagram-title">Board</div>
+      <svg id="board-diagram" viewBox="0 0 760 196" role="img" aria-label="board state diagram"></svg>
+    </div>
+    <div class="legend muted">Filled = current state. Dashed ring = scheduled start pending. Blue arrows = bench actions.</div>
+    <div id="buttons" class="action-groups"></div>
+    <div id="action-reason" class="reason"></div>
+  </section>
+</div>
+<section class="panel" id="live-panel">
+  <h2>3 Live data</h2>
+  <div class="relay-bar">
+    <label><input type="checkbox" id="relay-on"> Relay to OpenBCI GUI</label>
+    <span id="relay-caption" class="muted"></span>
+  </div>
+  <div id="stats"></div>
+  <div class="live-grid">
+    <div class="traces">
+      <div id="display-bar" class="display-bar">
+        <label>Notch <select id="d-notch"><option value="0">Off</option><option value="50">50 Hz</option><option value="60">60 Hz</option></select></label>
+        <label>Band-pass <select id="d-band"><option value="off">Off</option><option value="1-50">1-50 Hz</option><option value="5-50">5-50 Hz</option><option value="7-13">7-13 Hz</option><option value="15-50">15-50 Hz</option></select></label>
+        <label>Time <select id="d-window"><option value="1">1 s</option><option value="5">5 s</option><option value="10">10 s</option><option value="20">20 s</option><option value="30">30 s</option></select></label>
+        <label>Vertical <select id="d-scale"><option value="auto">Auto</option><option value="25">±25 uV</option><option value="50">±50 uV</option><option value="100">±100 uV</option><option value="200">±200 uV</option><option value="500">±500 uV</option><option value="1000">±1000 uV</option><option value="5000">±5000 uV</option></select></label>
+      </div>
+      <div id="filter-caption" class="muted"></div>
+      <div id="live-off" class="muted">Not streaming.</div>
+      <div id="channels"></div>
+      <div id="imp-off" class="note" hidden>Impedance is not available while RECORDING.</div>
+    </div>
+    <div id="impedance" class="sub" hidden>
+      <h2>Electrode impedance</h2>
+      <div class="gate-row"><label>Participant ID <input id="b-participant" type="text" maxlength="64" placeholder="e.g. P01"></label><button id="b-participant-save">Save participant</button><span id="b-participant-msg" class="muted"></span></div>
+      <div id="imp-banner" class="banner warnbar" hidden>Measuring: test current is on, signal traces paused</div>
+      <div id="imp-diagram"></div>
+      <div id="imp-legend"></div>
+      <div class="gate-row"><progress id="imp-progress" max="1" value="0"></progress><span id="imp-progress-text"></span></div>
+      <div id="imp-precheck-caption" class="muted"></div>
+      <table id="imp-table"><thead><tr><th>Electrode</th><th>Side</th><th>Impedance</th><th>Status</th></tr></thead><tbody></tbody></table>
+    </div>
+  </div>
+</section>
+<details class="panel" id="log-panel">
+  <summary><h2>4 Log</h2></summary>
+  <div class="gate-row">
+    <label>filter <select id="log-filter"><option value="all">all</option><option>app</option><option>scan</option><option>link</option><option>session</option><option>stream</option><option>impedance</option></select></label>
+    <button id="log-pause">Pause</button>
+    <span id="log-file" class="muted"></span>
+  </div>
+  <div id="log-body"></div>
+</details>
+<dialog id="dlg-record">
+  <p>This starts writing to the SD card of the connected board. Continue?</p>
+  <div class="gate-row"><button id="dlg-record-yes" class="warn">Start recording</button><button id="dlg-record-no">Cancel</button></div>
+</dialog>
+<dialog id="dlg-disconnect">
+  <p>The board is RECORDING. Stop the recording before disconnecting, or detach and leave it recording?</p>
+  <div class="gate-row"><button id="dlg-stop">Stop and disconnect</button><button id="dlg-detach" class="warn">Detach (keeps recording)</button><button id="dlg-cancel">Cancel</button></div>
+</dialog>
+<script src="panels.js"></script>
+<script src="bench.js"></script>
+</body>
+</html>

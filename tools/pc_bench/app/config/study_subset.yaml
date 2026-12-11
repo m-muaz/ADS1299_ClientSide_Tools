@@ -1,0 +1,96 @@
+impedance_precheck:        # bench -> study impedance carry-over (plan X21)
+  max_age_min: 30          # a precheck older than this is refused at load and again at Continue
+  pointer_path: ./bench_sessions/latest_impedance.json   # written by the bench, read by --impedance-precheck latest
+
+monitor:                   # operator signal viewer and pre-session gate (plan X17); runs only when the device is enabled and synced
+  enabled: true
+  device: ear_eeg_out
+  gate: "off"              # off: operator metrics view only, Start always allowed, nothing waits for green | hard: Start waits for all required channels green, or an override with a typed reason | traces_only: Start always allowed
+  required_channels: [1, 2, 3, 4, 5, 6, 7, 8]
+  green_hold_sec: 3.0
+  hard_gate_timeout_sec: 300   # hard gate releases itself (flagged) after this long; 0 = no limit
+  override_min_chars: 8
+  stale_sec: 1.0
+  update_hz: 2
+  log_interval_sec: 5.0
+  log_signal_quality: false  # true writes signal_quality.jsonl (the bench forces it on)
+  open_window: true        # open the operator page in its own window next to the participant window
+  window_after_release: minimize   # minimize | keep. With one screen the operator window would cover the participant: keep it only with a second monitor
+  quality:                 # first-guess thresholds, to be tuned in the hardware pilot
+    sample_rate_hz: 250
+    n_channels: 8
+    uv_per_count: 0.02235  # ADS1299 gain 24, Vref 4.5 V; set to the firmware's scaling when known
+    full_scale_counts: 8388607
+    saturation_fraction: 0.95
+    window_sec: 2.0
+    line_freqs_hz: [60]    # North American mains
+    flat_ptp_uv: 1.0
+    rms_uv: {amber: 40, red: 100}
+    ptp_uv: {amber: 200, red: 500}
+    line_ratio: {amber: 0.3, red: 0.6}
+    saturated_fraction: {amber: 0.0, red: 0.02}
+  impedance:               # pre-session electrode impedance check (plan X18); thresholds and current are starting values, unverified on hardware
+    enabled: true
+    current: 6nA           # 6nA | 24nA | 6uA | 24uA; the bench decides between 6nA and 24nA
+    window_sec: 2.048      # 512 samples; must be a multiple of 8 samples so the 31.25 Hz tone is coherent
+    settle_sec: 1.0
+    post_clear_discard_sec: 1.0
+    series_ohm: 2200
+    green_max_kohm: 20     # firmware tool placeholders, unproven for ear electrodes
+    amber_max_kohm: 100
+    pass_max: amber        # green | amber
+    measure_reference: true
+    reference_channel: 1
+    capture_retries: 1
+    command_timeout_sec: 3.0
+    layout: {left: [1, 2, 3, 4], right: [5, 6, 7, 8], reference_side: left, bias_side: right}
+  metrics:                 # operator metrics view: rolling RMS, peak-to-peak, band and mains power per channel (computed on the operator page poll, never stored)
+    window_sec: 5
+    step_sec: 1
+    trend_sec: 60
+    mains_hz: 60             # one of monitor.quality.line_freqs_hz
+    rms_uv: {red_low: 0.5, amber_low: 2, amber_high: 40, red_high: 100}   # first guesses, tune in the pilot
+    ptp_uv: {amber: 100, red: 200}                                      # first guesses, tune in the pilot
+    flat_ptp_uv: 1.0
+  relay:                   # study relay: raw monitor samples to a loopback UDP port (OpenBCI-GUI format); the study never sends off-machine
+    enabled: true
+    host: 127.0.0.1
+    port: 6677
+  clock_anchor:            # at release (from PREPARE): min-RTT CMD_TIME_SYNC probes, CMD_SET_TIME_AT, scheduled RECORDING, verify by QUERY (plan X19)
+    enabled: true
+    probes: 10
+    start_lead_sec: 1.0    # SD recording starts this long after the request; the firmware rejects a start more than 1.0 s in the past (sd_writer.c:28-29)
+    verify_timeout_sec: 3.0 # wait this long past the scheduled start for QUERY to report RECORDING
+
+devices:                   # D17 (OPEN); keys/protocols match the source repo's session_config.yaml
+  mode: sim                # sim | real
+  skip_sync: false         # plan X3: study runs that skip sync require --confirm-external-sync
+  ear_eeg_out:
+    enabled: true
+    name_prefix: "ESP_SPP_SERVER"
+    device_mac: null       # optional: pin one board by MAC when several match name_prefix
+    protocol: gatt_struct
+    storage: sd_card
+    live_stream: false
+  ear_eeg_in:
+    enabled: false         # in-ear firmware has no BLE sync yet
+    name_prefix: "ESP_SPP_SERVER"
+    protocol: gatt_struct
+    storage: sd_card
+    live_stream: false
+  wristband:
+    enabled: false         # out of scope until after the 2026-10-04 deadline
+    name_prefix: "WristBand_"
+    protocol: nus_text
+    storage: sd_card
+    live_stream: false
+  emotiv_flex:
+    enabled: false         # integration method TBD
+    protocol: unknown
+    storage: unknown
+    live_stream: false
+  eye_tracker:
+    enabled: false         # D22: reserved slot only
+    protocol: unknown
+    storage: unknown
+    live_stream: false

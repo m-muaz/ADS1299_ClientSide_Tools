@@ -1,0 +1,5 @@
+pyyaml
+# Only for devices.mode: real; imported lazily, not needed for sim.
+bleak
+# Participant window is not part of this tool; --ui window needs it.
+pywebview

@@ -1,0 +1,11 @@
+{
+  "viewBox": [0, 0, 100, 100],
+  "note": "approximate normalised positions read off hardware-layouts/electrode_placement.jpg (head facing left, ear region); the n-th channel of a side uses slot n; positions only, the channel-to-side mapping is monitor.impedance.layout",
+  "slots": {
+    "1": {"x": 38.7, "y": 32.8, "label": "above-behind ear top"},
+    "2": {"x": 42.5, "y": 42.5, "label": "behind ear"},
+    "3": {"x": 41.0, "y": 51.4, "label": "behind lobe"},
+    "4": {"x": 31.6, "y": 36.5, "label": "in front of / above ear"},
+    "earlobe": {"x": 37.0, "y": 54.0, "label": "earlobe"}
+  }
+}
